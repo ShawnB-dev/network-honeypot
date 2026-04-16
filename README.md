@@ -67,4 +67,4 @@ You can test the honeypot by connecting to `localhost:2222` (or the IP address o
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.# network-honeypot
