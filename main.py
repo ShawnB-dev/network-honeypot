@@ -1,62 +1,132 @@
 import socket
 import threading
-import datetime
-import logging
+import uuid
+import config
+import geoip2.database
+from geoip2.errors import AddressNotFoundError
+from logger import setup_logger
 
-# Configuration
-LISTEN_IP = "0.0.0.0"
-LISTEN_PORT = 2222  # Using a high port to avoid requiring root permissions
-LOG_FILE = "honeypot_activity.log"
+logger = setup_logger()
+geoip_reader = None # Will be initialized in start_honeypot
 
-# Setup logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[
-        logging.FileHandler(LOG_FILE),
-        logging.StreamHandler()
-    ]
-)
+def _enrich_session_info(ip: str, port: int, session_id: str) -> dict:
+    """
+    Enriches the base session information with GeoIP and Reverse DNS data.
+    """
+    session_extra_info = {
+        "extra_info": {
+            "session_id": session_id,
+            "source_ip": ip,
+            "source_port": port,
+            "service_port": config.LISTEN_PORT,
+            "event_type": "initial_connection"
+        }
+    }
+
+    # --- GeoIP Lookup ---
+    if geoip_reader:
+        try:
+            response = geoip_reader.city(ip)
+            session_extra_info["extra_info"].update({
+                "source_country": response.country.name,
+                "source_city": response.city.name,
+                "source_latitude": response.location.latitude,
+                "source_longitude": response.location.longitude
+            })
+        except AddressNotFoundError:
+            session_extra_info["extra_info"]["source_geo_error"] = "Address not found in GeoIP database."
+        except Exception as e:
+            session_extra_info["extra_info"]["source_geo_error"] = f"GeoIP lookup failed: {e}"
+
+    # --- Reverse DNS Lookup ---
+    try:
+        hostname, _, _ = socket.gethostbyaddr(ip)
+        session_extra_info["extra_info"]["source_hostname"] = hostname
+    except socket.herror:
+        session_extra_info["extra_info"]["source_hostname_error"] = "No hostname found for IP."
+    except socket.timeout:
+        session_extra_info["extra_info"]["source_hostname_error"] = "Reverse DNS lookup timed out."
+    except Exception as e:
+        session_extra_info["extra_info"]["source_hostname_error"] = f"Reverse DNS lookup failed: {e}"
+        
+    return session_extra_info
+
+def _handle_login_deception(client_socket: socket.socket, session_extra_info: dict):
+    """
+    Manages the fake login prompt sequence and captures credentials.
+    """
+    client_socket.sendall(config.USERNAME_PROMPT)
+    username_raw = client_socket.recv(1024)
+    username = username_raw.decode('utf-8', errors='replace').strip()
+    session_extra_info["extra_info"].update({"event_type": "username_attempt", "username_attempted": username, "username_raw_hex": username_raw.hex()})
+    logger.info(f"Username attempt captured: '{username}'", extra=session_extra_info)
+
+    client_socket.sendall(config.PASSWORD_PROMPT)
+    password_raw = client_socket.recv(1024)
+    password = password_raw.decode('utf-8', errors='replace').strip()
+    session_extra_info["extra_info"].update({"event_type": "password_attempt", "password_attempted": password, "password_raw_hex": password_raw.hex()})
+    logger.info(f"Password attempt captured: '{password}'", extra=session_extra_info)
+
+    client_socket.sendall(config.LOGIN_FAILED_MESSAGE)
 
 def handle_connection(client_socket: socket.socket, remote_address: tuple):
     """
-    Handles the lifecycle of an incoming connection.
-    Logs the connection and captures any data sent.
+    Handles the lifecycle of an incoming connection, mimicking a login prompt
+    and capturing credentials.
     """
     ip, port = remote_address
-    logging.info(f"Anomalous entry detected from {ip}:{port}")
+    session_id = str(uuid.uuid4())
+
+    session_extra_info = _enrich_session_info(ip, port, session_id)
+    logger.info(f"Connection from {ip}:{port} detected.", extra=session_extra_info)
     
     try:
-        # Send a generic banner to entice the attacker to send data
-        client_socket.sendall(b"SSH-2.0-OpenSSH_8.2p1 Ubuntu-4ubuntu0.1\r\n")
+        client_socket.sendall(config.SSH_BANNER)
+        client_socket.settimeout(config.CONNECTION_TIMEOUT)
         
-        # Set a timeout so we don't hang on idle connections
-        client_socket.settimeout(10.0)
-        
-        data = client_socket.recv(1024)
-        if data:
-            logging.info(f"Payload captured from {ip}: {data.hex()}")
-            logging.info(f"Decoded payload (if ASCII): {data.decode('utf-8', errors='replace').strip()}")
+        # Delegate login interaction
+        _handle_login_deception(client_socket, session_extra_info)
             
     except socket.timeout:
-        logging.warning(f"Connection from {ip} timed out.")
+        timeout_extra = {
+            "extra_info": session_extra_info["extra_info"].copy()
+        }
+        timeout_extra["extra_info"].update({
+            "event_type": "connection_timeout",
+            "message": "Connection timed out after inactivity."
+        })
+        logger.warning(f"Connection from {ip}:{port} timed out.", extra=timeout_extra)
     except Exception as e:
-        logging.error(f"Error handling connection from {ip}: {e}")
+        error_extra = {
+            "extra_info": session_extra_info["extra_info"].copy()
+        }
+        error_extra["extra_info"].update({
+            "event_type": "error_during_interaction",
+            "error_message": str(e)
+        })
+        logger.error(f"Error handling connection from {ip}:{port}: {e}", extra=error_extra)
     finally:
+        session_extra_info["extra_info"]["event_type"] = "connection_closed"
+        logger.info(f"Connection from {ip}:{port} closed.", extra=session_extra_info)
         client_socket.close()
-        logging.info(f"Connection with {ip} closed.")
 
 def start_honeypot():
     """
-    Initializes the server socket and listens for connections.
+    Initializes the server socket and listens for connections using config settings.
     """
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    global geoip_reader
+    try:
+        geoip_reader = geoip2.database.Reader(config.GEOLITE2_DB_PATH)
+        logger.info(f"GeoIP database loaded from {config.GEOLITE2_DB_PATH}")
+    except Exception as e:
+        logger.warning(f"Could not load GeoIP database: {e}. Geolocation will not be available.")
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     
     try:
-        server.bind((LISTEN_IP, LISTEN_PORT))
+        server.bind((config.LISTEN_IP, config.LISTEN_PORT))
         server.listen(5)
-        logging.info(f"Honeypot active and listening on {LISTEN_IP}:{LISTEN_PORT}...")
+        logger.info(f"Honeypot active and listening on {config.LISTEN_IP}:{config.LISTEN_PORT}...")
         
         while True:
             client_sock, addr = server.accept()
@@ -68,11 +138,13 @@ def start_honeypot():
             )
             client_thread.start()
             
-    except KeyboardInterrupt:
-        logging.info("Shutting down honeypot.")
+    except KeyboardInterrupt: # Standard way to stop the honeypot
+        logger.info("Honeypot shutting down.")
     except Exception as e:
-        logging.critical(f"Honeypot failed to start: {e}")
+        logger.critical(f"Honeypot failed to start: {e}")
     finally:
+        if geoip_reader:
+            geoip_reader.close()
         server.close()
 
 if __name__ == "__main__":

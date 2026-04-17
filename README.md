@@ -5,16 +5,20 @@ This project implements a basic, low-interaction network honeypot designed to de
 ## Features
 
 -   **Low-Interaction:** Mimics a service (e.g., SSH) to entice interaction without providing a full functional environment.
--   **Connection Logging:** Records source IP, port, and timestamp for every connection attempt.
--   **Payload Capture:** Captures and logs any data sent by the connecting client, displaying both hex and (if applicable) decoded ASCII.
+-   **Fake Login Prompt:** Simulates a login sequence (username, password) to capture attempted credentials.
+-   **Structured Logging (JSON):** Logs are stored in a machine-readable JSON format for easy analysis.
 -   **Multi-threaded:** Handles multiple simultaneous connections without blocking.
--   **Isolated Logging:** All activity is logged to a dedicated file (`honeypot_activity.log`).
+-   **Geolocation:** Attempts to geolocate the source IP address of connections (country, city, coordinates).
+-   **Reverse DNS Lookup:** Attempts to resolve the source IP address to a hostname, providing additional context.
+-   **Docker Support:** Easily deployable and isolated using Docker containers.
+-   **Isolated Logging:** All activity is logged to a dedicated file (`honeypot_activity.json`).
 
 ## Getting Started
 
 ### Prerequisites
 
--   Python 3.x installed
+-   Python 3.x installed (3.7+)
+-   **GeoLite2 City Database:** Download the free GeoLite2 City database from [MaxMind](https://dev.maxmind.com/geoip/geolocate-an-ip/databases?lang=en). You will need to create an account. Once downloaded, extract the `GeoLite2-City.mmdb` file and place it in the root directory of this project.
 
 ### Installation
 
@@ -23,7 +27,11 @@ This project implements a basic, low-interaction network honeypot designed to de
     git clone https://github.com/your-username/network-honeypot.git
     cd network-honeypot
     ```
-2.  Ensure you have the `main.py` file in your working directory.
+2.  Install Python dependencies:
+    ```bash
+    pip install -r requirements.txt
+    ```
+3.  Place the `GeoLite2-City.mmdb` file (obtained from MaxMind) in the project's root directory.
 
 ### Running the Honeypot
 

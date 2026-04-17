@@ -1,0 +1,13 @@
+services:
+  honeypot:
+    build: .
+    ports:
+      # Maps host port 2222 to container port 2222
+      # You can change the host port (left side) if 2222 is in use.
+      - "2222:2222"
+    volumes:
+      # Persist the honeypot activity log outside the container
+      - ./logs:/app/logs
+      # If you prefer to mount the GeoLite2-City.mmdb from your host instead of building it into the image:
+      # - ./GeoLite2-City.mmdb:/app/GeoLite2-City.mmdb:ro
+    restart: always # Automatically restart the honeypot if it crashes or the Docker daemon restarts
