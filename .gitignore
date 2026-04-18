@@ -9,3 +9,6 @@ logs/
 
 # Databases (MaxMind GeoIP)
 *.mmdb
+
+# Local Credentials
+.maxmind_license

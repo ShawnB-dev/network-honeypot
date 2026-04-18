@@ -7,6 +7,7 @@ This project implements a basic, low-interaction network honeypot designed to de
 -   **Low-Interaction:** Mimics a service (e.g., SSH) to entice interaction without providing a full functional environment.
 -   **Fake Login Prompt:** Simulates a login sequence (username, password) to capture attempted credentials.
 -   **Structured Logging (JSON):** Logs are stored in a machine-readable JSON format for easy analysis.
+-   **CSV Export:** Includes a utility to convert JSON logs into a tabular format compatible with Excel and Google Sheets.
 -   **Multi-threaded:** Handles multiple simultaneous connections without blocking.
 -   **Geolocation:** Attempts to geolocate the source IP address of connections (country, city, coordinates).
 -   **Reverse DNS Lookup:** Attempts to resolve the source IP address to a hostname, providing additional context.
@@ -18,7 +19,10 @@ This project implements a basic, low-interaction network honeypot designed to de
 ### Prerequisites
 
 -   Python 3.x installed (3.7+)
--   **GeoLite2 City Database:** Download the free GeoLite2 City database from [MaxMind](https://dev.maxmind.com/geoip/geolocate-an-ip/databases?lang=en). You will need to create an account. Once downloaded, extract the `GeoLite2-City.mmdb` file and place it in the root directory of this project.
+-   **GeoLite2 City Database:** This project uses MaxMind's GeoLite2 database for IP geolocation. 
+    1. Sign up for a free account at MaxMind.
+    2. Generate a License Key in your account dashboard.
+    3. Paste your key into `setup_geoip.py` and run: `python setup_geoip.py`.
 
 ### Installation
 
@@ -44,6 +48,16 @@ python main.py
 The honeypot will start listening on `0.0.0.0:2222`. You will see log messages in your console and written to `honeypot_activity.log`.
 
 **Note on Ports:** The honeypot listens on port `2222` by default to avoid requiring root/administrator privileges. If you wish to listen on a privileged port (e.g., `22` for SSH, `80` for HTTP), you would need to run the script with elevated permissions or use `iptables` (Linux) to redirect traffic from the desired port to port `2222`.
+
+## Exporting Logs for Analysis
+
+To analyze your data in spreadsheet software like Microsoft Excel or Google Sheets, you can export the collected JSON logs to a CSV file:
+
+```bash
+python export_logs.py
+```
+
+The output file will be generated at `logs/honeypot_activity.csv`.
 
 ## Testing the Honeypot
 

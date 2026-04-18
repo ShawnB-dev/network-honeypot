@@ -23,7 +23,7 @@ def setup_logger():
         os.makedirs(log_dir)
 
     if not logger.handlers:
-        file_handler = logging.FileHandler(config.LOG_FILE)
+        file_handler = logging.FileHandler(config.LOG_FILE, encoding='utf-8')
         file_handler.setFormatter(JsonFormatter())
         logger.addHandler(file_handler)
 

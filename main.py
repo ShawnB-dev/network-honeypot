@@ -9,6 +9,18 @@ from logger import setup_logger
 logger = setup_logger()
 geoip_reader = None # Will be initialized in start_honeypot
 
+def _log_session_event(level, message, session_info, event_type, **kwargs):
+    """
+    Helper to log events with an incrementing sequence number for the session.
+    """
+    session_info["extra_info"]["event_sequence"] = session_info["extra_info"].get("event_sequence", 0) + 1
+    session_info["extra_info"]["event_type"] = event_type
+    if kwargs:
+        session_info["extra_info"].update(kwargs)
+    
+    log_func = getattr(logger, level.lower(), logger.info)
+    log_func(message, extra=session_info)
+
 def _enrich_session_info(ip: str, port: int, session_id: str) -> dict:
     """
     Enriches the base session information with GeoIP and Reverse DNS data.
@@ -19,14 +31,17 @@ def _enrich_session_info(ip: str, port: int, session_id: str) -> dict:
             "source_ip": ip,
             "source_port": port,
             "service_port": config.LISTEN_PORT,
-            "event_type": "initial_connection"
+            "event_type": "initial_connection",
+            "event_sequence": 0
         }
     }
 
     # --- GeoIP Lookup ---
     if geoip_reader:
         try:
-            response = geoip_reader.city(ip)
+            # Temporarily using 8.8.8.8 to test GeoIP logic
+            lookup_ip = "8.8.8.8" if ip == "127.0.0.1" else ip
+            response = geoip_reader.city(lookup_ip)
             session_extra_info["extra_info"].update({
                 "source_country": response.country.name,
                 "source_city": response.city.name,
@@ -57,15 +72,21 @@ def _handle_login_deception(client_socket: socket.socket, session_extra_info: di
     """
     client_socket.sendall(config.USERNAME_PROMPT)
     username_raw = client_socket.recv(1024)
+    if not username_raw:
+        return
     username = username_raw.decode('utf-8', errors='replace').strip()
-    session_extra_info["extra_info"].update({"event_type": "username_attempt", "username_attempted": username, "username_raw_hex": username_raw.hex()})
-    logger.info(f"Username attempt captured: '{username}'", extra=session_extra_info)
+    _log_session_event("info", f"Username attempt captured: '{username}'", 
+                       session_extra_info, "username_attempt", 
+                       username_attempted=username, username_raw_hex=username_raw.hex())
 
     client_socket.sendall(config.PASSWORD_PROMPT)
     password_raw = client_socket.recv(1024)
+    if not password_raw:
+        return
     password = password_raw.decode('utf-8', errors='replace').strip()
-    session_extra_info["extra_info"].update({"event_type": "password_attempt", "password_attempted": password, "password_raw_hex": password_raw.hex()})
-    logger.info(f"Password attempt captured: '{password}'", extra=session_extra_info)
+    _log_session_event("info", f"Password attempt captured: '{password}'", 
+                       session_extra_info, "password_attempt", 
+                       password_attempted=password, username_raw_hex=password_raw.hex())
 
     client_socket.sendall(config.LOGIN_FAILED_MESSAGE)
 
@@ -108,6 +129,11 @@ def handle_connection(client_socket: socket.socket, remote_address: tuple):
     finally:
         session_extra_info["extra_info"]["event_type"] = "connection_closed"
         logger.info(f"Connection from {ip}:{port} closed.", extra=session_extra_info)
+        try:
+            # Signal a graceful shutdown before closing
+            client_socket.shutdown(socket.SHUT_RDWR)
+        except Exception:
+            pass
         client_socket.close()
 
 def start_honeypot():
@@ -118,7 +144,7 @@ def start_honeypot():
     global geoip_reader
     try:
         geoip_reader = geoip2.database.Reader(config.GEOLITE2_DB_PATH)
-        logger.info(f"GeoIP database loaded from {config.GEOLITE2_DB_PATH}")
+        logger.info(f"GeoIP {config.GEOLITE2_EDITION} database loaded from {config.GEOLITE2_DB_PATH}")
     except Exception as e:
         logger.warning(f"Could not load GeoIP database: {e}. Geolocation will not be available.")
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
